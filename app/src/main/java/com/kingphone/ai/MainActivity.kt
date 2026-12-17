@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.RecognitionListener
@@ -133,6 +134,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { chooseProvider() }
         }
 
+        val geminiButton = Button(this).apply {
+            text = if (GeminiKeyStore.read(this@MainActivity) != null) {
+                "GEMINI: CONNECTED"
+            } else {
+                "CONNECT GEMINI"
+            }
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(35, 70, 110))
+            setOnClickListener { connectGemini() }
+        }
+
         val historyTitle = TextView(this).apply {
             text = "COMMAND HISTORY"
             textSize = 14f
@@ -155,6 +167,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(commandInput)
         root.addView(executeButton)
         root.addView(providerButton)
+        root.addView(geminiButton)
         root.addView(historyTitle)
         root.addView(history)
 
@@ -229,11 +242,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         if (lower.startsWith("open ")) {
             openApp(command.substringAfter(" ", "").trim())
+        } else if (provider.equals("Gemini", ignoreCase = true)) {
+            val key = GeminiKeyStore.read(this)
+
+            if (key == null) {
+                respond("Connect your Gemini API key first.")
+            } else {
+                askGemini(key, command)
+            }
         } else {
-            respond(
-                "I received your command. My AI command engine " +
-                "will be connected in the next development stage."
-            )
+            respond("Select Gemini and connect your API key to use AI commands.")
         }
     }
 
@@ -279,6 +297,96 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 buildInterface()
             }
             .show()
+    }
+
+    private fun connectGemini() {
+        val keyInput = EditText(this).apply {
+            hint = "Paste Gemini API key"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Connect Gemini")
+            .setMessage(
+                "Enter your Google AI Studio API key. " +
+                "It will only be saved after a successful connection test."
+            )
+            .setView(keyInput)
+            .setPositiveButton("TEST & SAVE", null)
+            .setNegativeButton("CANCEL", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener {
+                    val key = keyInput.text.toString().trim()
+
+                    if (key.isEmpty()) {
+                        keyInput.error = "Enter your API key"
+                        return@setOnClickListener
+                    }
+
+                    dialog.dismiss()
+                    updateStatus("TESTING GEMINI CONNECTION")
+
+                    Thread({
+                        try {
+                            val result = GeminiApi.test(key)
+
+                            runOnUiThread {
+                                try {
+                                    GeminiKeyStore.save(this, key)
+                                    provider = "Gemini"
+
+                                    getPreferences(0).edit()
+                                        .putString("provider", provider)
+                                        .apply()
+
+                                    buildInterface()
+                                    respond("Gemini connected successfully.")
+                                } catch (e: Exception) {
+                                    respond("Could not securely save the key.")
+                                }
+                            }
+                        } catch (e: Exception) {
+                            val message = e.message ?: "Connection failed."
+
+                            runOnUiThread {
+                                updateStatus("GEMINI CONNECTION FAILED")
+                                AlertDialog.Builder(this)
+                                    .setTitle("Connection failed")
+                                    .setMessage(message)
+                                    .setPositiveButton("OK", null)
+                                    .show()
+                            }
+                        }
+                    }, "GeminiConnectionTest").start()
+                }
+        }
+
+        dialog.show()
+    }
+
+    private fun askGemini(apiKey: String, prompt: String) {
+        updateStatus("KING AI IS THINKING")
+
+        Thread({
+            try {
+                val answer = GeminiApi.ask(apiKey, prompt)
+
+                runOnUiThread {
+                    respond(answer)
+                }
+            } catch (e: Exception) {
+                val message = e.message ?: "Gemini request failed."
+
+                runOnUiThread {
+                    respond("Gemini error: $message")
+                }
+            }
+        }, "GeminiRequest").start()
     }
 
     private fun respond(message: String) {
