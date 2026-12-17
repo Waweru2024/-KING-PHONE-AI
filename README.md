@@ -1,20 +1,43 @@
 # KING PHONE AI
 
-A personal voice-controlled Android assistant.
+A native Android voice-controlled personal AI assistant designed to help users operate their phones through natural language and voice commands.
 
-## Main features
-- Hey King wake phrase (subject to Android restrictions)
-- Manual voice activation
-- Open and navigate applications
-- Voice-controlled text input
-- OpenAI and Gemini integration
+## Vision
+
+KING PHONE AI aims to make smartphone interaction hands-free and intelligent.
+
+## Planned Features
+
+- Voice command interface
+- AI-powered command understanding
+- Open installed Android applications
+- Navigate phone interfaces using Android Accessibility Services
 - Text-to-speech responses
-- Android Accessibility Service
-- Confirmation before sensitive actions
+- OpenAI and Gemini provider support
+- Confirmation for sensitive actions
+- Future wake-word activation
 
-## Development priorities
-1. Android application foundation
-2. Voice recognition
-3. AI command interpretation
-4. Safe phone automation
-5. Testing and deployment
+## Technology
+
+- Kotlin
+- Native Android
+- Android Accessibility Services
+- OpenAI API
+- Gemini API
+- GitHub Actions
+
+## Project Status
+
+Early development — initial Android application structure created.
+
+## Security
+
+Sensitive actions should require user confirmation. API keys must be stored securely and must never be committed to GitHub.
+
+## Developer
+
+Waweru2024
+
+---
+
+Built as an independent Android AI assistant project.
