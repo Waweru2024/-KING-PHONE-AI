@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.net.Uri
 import android.text.InputType
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -26,6 +27,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var history: TextView
     private lateinit var voiceButton: TextView
     private lateinit var tts: TextToSpeech
+    private lateinit var searchInput: EditText
+    private lateinit var resultsContainer: LinearLayout
+    private var lastSearchResults = emptyList<WebSearchResult>()
 
     private var provider = "Not connected"
     private var speechRecognizer: SpeechRecognizer? = null
@@ -168,6 +172,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(executeButton)
         root.addView(providerButton)
         root.addView(geminiButton)
+
+        val searchButton = Button(this).apply {
+            text = "WEB SEARCH • AI SEARCH"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(25, 105, 130))
+            setOnClickListener { buildSearchInterface() }
+        }
+
+        root.addView(searchButton)
         root.addView(historyTitle)
         root.addView(history)
 
@@ -297,6 +310,311 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 buildInterface()
             }
             .show()
+    }
+
+
+    private fun buildSearchInterface() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 30, 20, 20)
+            setBackgroundColor(dark)
+        }
+
+        val header = TextView(this).apply {
+            text = "KING SEARCH"
+            textSize = 25f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 16)
+        }
+
+        val backButton = Button(this).apply {
+            text = "← BACK TO HOME"
+            setOnClickListener { buildInterface() }
+        }
+
+        searchInput = EditText(this).apply {
+            hint = "Search anything on the web..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setSingleLine(true)
+            setPadding(16, 12, 16, 12)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(26, 31, 52))
+                cornerRadius = 18f
+                setStroke(1, blue)
+            }
+        }
+
+        val searchButton = Button(this).apply {
+            text = "SEARCH WEB"
+            setOnClickListener {
+                performWebSearch(searchInput.text.toString())
+            }
+        }
+
+        val connectButton = Button(this).apply {
+            text = if (LangSearchKeyStore.read(this@MainActivity) != null) {
+                "LANGSEARCH: CONNECTED"
+            } else {
+                "CONNECT LANGSEARCH"
+            }
+            setOnClickListener { connectLangSearch() }
+        }
+
+        val aiButton = Button(this).apply {
+            text = "ASK KING AI ABOUT RESULTS"
+            setBackgroundColor(purple)
+            setTextColor(Color.WHITE)
+            setOnClickListener { summarizeSearchResults() }
+        }
+
+        resultsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val scroll = ScrollView(this).apply {
+            addView(resultsContainer)
+        }
+
+        root.addView(header)
+        root.addView(backButton)
+        root.addView(searchInput)
+        root.addView(searchButton)
+        root.addView(connectButton)
+        root.addView(aiButton)
+        root.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        resultsContainer.addView(TextView(this).apply {
+            text = "Connect LangSearch, then enter a query to find web results."
+            setTextColor(Color.LTGRAY)
+            textSize = 14f
+            setPadding(8, 20, 8, 20)
+        })
+
+        setContentView(root)
+    }
+
+    private fun connectLangSearch() {
+        val keyInput = EditText(this).apply {
+            hint = "Paste LangSearch API key"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Connect LangSearch")
+            .setMessage("Your key is tested before being saved on this phone.")
+            .setView(keyInput)
+            .setPositiveButton("TEST & SAVE", null)
+            .setNegativeButton("CANCEL", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val key = keyInput.text.toString().trim()
+
+                if (key.isEmpty()) {
+                    keyInput.error = "Enter your API key"
+                    return@setOnClickListener
+                }
+
+                dialog.dismiss()
+                updateStatus("TESTING LANGSEARCH")
+
+                Thread({
+                    try {
+                        LangSearchApi.search(key, "LangSearch API test")
+
+                        runOnUiThread {
+                            try {
+                                LangSearchKeyStore.save(this, key)
+                                buildSearchInterface()
+                                updateStatus("LANGSEARCH CONNECTED")
+                            } catch (_: Exception) {
+                                showSearchError("Could not securely save the key.")
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            showSearchError(
+                                e.message ?: "LangSearch connection failed."
+                            )
+                        }
+                    }
+                }, "LangSearchConnectionTest").start()
+            }
+        }
+
+        dialog.show()
+    }
+
+    private fun performWebSearch(rawQuery: String) {
+        val query = rawQuery.trim()
+
+        if (query.isEmpty()) {
+            searchInput.error = "Enter something to search"
+            return
+        }
+
+        val key = LangSearchKeyStore.read(this)
+
+        if (key == null) {
+            showSearchError("Connect LangSearch first.")
+            return
+        }
+
+        resultsContainer.removeAllViews()
+        showSearchMessage("Searching the web...")
+        updateStatus("SEARCHING THE WEB")
+
+        Thread({
+            try {
+                val results = LangSearchApi.search(key, query)
+
+                runOnUiThread {
+                    lastSearchResults = results
+                    resultsContainer.removeAllViews()
+
+                    if (results.isEmpty()) {
+                        showSearchMessage("No results found. Try another search.")
+                    } else {
+                        results.forEachIndexed { index, result ->
+                            addSearchResult(index + 1, result)
+                        }
+                        updateStatus("${results.size} WEB RESULTS FOUND")
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    showSearchError(e.message ?: "Search failed.")
+                }
+            }
+        }, "LangSearchRequest").start()
+    }
+
+    private fun addSearchResult(index: Int, result: WebSearchResult) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 14, 14, 14)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(26, 31, 52))
+                cornerRadius = 16f
+                setStroke(1, blue)
+            }
+        }
+
+        val title = TextView(this).apply {
+            text = "$index. ${result.title}"
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        }
+
+        val body = TextView(this).apply {
+            text = result.text.ifBlank { "No page text supplied." }
+            textSize = 13f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, 8, 0, 8)
+        }
+
+        val link = TextView(this).apply {
+            text = result.url
+            textSize = 12f
+            setTextColor(blue)
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.url)))
+                } catch (_: Exception) {
+                    showSearchError("No browser is available to open this link.")
+                }
+            }
+        }
+
+        card.addView(title)
+        card.addView(body)
+        card.addView(link)
+
+        resultsContainer.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = 14
+        })
+    }
+
+    private fun summarizeSearchResults() {
+        val key = GeminiKeyStore.read(this)
+
+        if (key == null) {
+            showSearchError("Connect Gemini before requesting an AI summary.")
+            return
+        }
+
+        if (lastSearchResults.isEmpty()) {
+            showSearchError("Search the web first.")
+            return
+        }
+
+        val context = lastSearchResults.joinToString("\n\n") {
+            "SOURCE: ${it.title}\nURL: ${it.url}\nCONTENT: ${it.text.take(1200)}"
+        }
+
+        val prompt = """
+            Answer the user's search using the following web sources.
+            Separate confirmed facts from uncertainty.
+            Do not invent facts or citations.
+            Include the source URLs when relevant.
+
+            WEB SOURCES:
+            $context
+
+            Give a clear, useful summary.
+        """.trimIndent()
+
+        showSearchMessage("KING AI is analyzing the sources...")
+        updateStatus("KING AI ANALYZING SEARCH RESULTS")
+
+        Thread({
+            try {
+                val answer = GeminiApi.ask(key, prompt)
+                runOnUiThread {
+                    resultsContainer.removeAllViews()
+                    showSearchMessage("KING AI ANSWER\n\n$answer")
+                    lastSearchResults.forEachIndexed { index, result ->
+                        addSearchResult(index + 1, result)
+                    }
+                    updateStatus("AI SEARCH COMPLETE")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    showSearchError(e.message ?: "AI summary failed.")
+                }
+            }
+        }, "GeminiSearchSummary").start()
+    }
+
+    private fun showSearchMessage(message: String) {
+        resultsContainer.removeAllViews()
+        resultsContainer.addView(TextView(this).apply {
+            text = message
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(10, 18, 10, 18)
+        })
+    }
+
+    private fun showSearchError(message: String) {
+        AlertDialog.Builder(this)
+            .setTitle("KING SEARCH")
+            .setMessage(message)
+            .setPositiveButton("OK", null)
+            .show()
+        updateStatus(message)
     }
 
     private fun connectGemini() {
